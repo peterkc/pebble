@@ -33,6 +33,7 @@ import (
 	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/cockroachdb/pebble/v2/vfs/atomicfs"
 	"github.com/cockroachdb/pebble/v2/vfs/errorfs"
+	"github.com/cockroachdb/pebble/v2/vfs/vfstest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -44,6 +45,22 @@ func writeAndIngest(t *testing.T, mem vfs.FS, d *DB, k InternalKey, v []byte, fi
 	require.NoError(t, w.Add(k, v, false /* forceObsolete */))
 	require.NoError(t, w.Close())
 	require.NoError(t, d.Ingest(context.Background(), []string{path}))
+}
+
+func TestFindCurrentManifestClosesMalformedMarker(t *testing.T) {
+	fs, dumpOpenFiles := vfstest.WithOpenFileTracking(vfs.NewMem())
+	f, err := fs.Create("marker.manifest.000001.MANIFEST-000001.bad", vfs.WriteCategoryUnspecified)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	ls, err := fs.List("")
+	require.NoError(t, err)
+	marker, _, _, err := findCurrentManifest(fs, "", ls)
+	require.True(t, IsCorruptionError(err), "%v", err)
+	require.ErrorContains(t, err, "MANIFEST name")
+	var open bytes.Buffer
+	dumpOpenFiles(&open)
+	require.Empty(t, open.String())
+	require.Nil(t, marker)
 }
 
 func TestVersionSet(t *testing.T) {
